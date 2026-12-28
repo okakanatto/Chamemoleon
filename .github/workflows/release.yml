@@ -25,9 +25,11 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: Chamemoleon
-      # コミットの文が、版（v1.0.0 の形）になっている。exeに入っているものの使用条件も、一緒に置く
+      # コミットの文が、版（v1.0.0 の形）になっている。exeに入っているものの使用条件も、一緒に置く。前の下書きは消す
       - run: |
           version=$(git log -1 --format=%s)
-          gh release create "$version" Chamemoleon.exe LICENSE THIRD_PARTY_LICENSES.txt --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "$version" --notes ''
+          notes="使い方、初めて開くときの警告、隠せないものは、[README](https://github.com/$GITHUB_REPOSITORY#readme)にあります。"
+          gh release create "$version" Chamemoleon.exe LICENSE THIRD_PARTY_LICENSES.txt --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "$version" --notes "$notes"
+          gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.draft and .tag_name != \"$version\") | .id" | xargs -r -I{} gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/{}"
         env:
           GH_TOKEN: ${{ github.token }}
