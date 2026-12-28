@@ -1,0 +1,131 @@
+name: ビルド
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      source:
+        description: ソース一式を入れた成果物の名前。空なら、このリポジトリから取る
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    name: 計算のテスト
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        if: ${{ !inputs.source }}
+      - uses: actions/download-artifact@v8
+        if: ${{ inputs.source }}
+        with:
+          name: ${{ inputs.source }}
+      - run: cmake -S . -B build
+      - run: cmake --build build --parallel
+      - run: ctest --test-dir build --output-on-failure --no-tests=error
+
+  windows:
+    name: exeのビルドと検査
+    needs: core
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      EXE: build/Release/Chamemoleon.exe
+    steps:
+      - uses: actions/checkout@v7
+        if: ${{ !inputs.source }}
+      - uses: actions/download-artifact@v8
+        if: ${{ inputs.source }}
+        with:
+          name: ${{ inputs.source }}
+
+      - run: cmake -S . -B build -A x64
+      - id: build
+        run: cmake --build build --config Release --parallel
+
+      # ここから下は、1つが不合格でも残りを続けて、まとめて結果を見られるようにする
+      # 合格しても出力を残す。測った時間と、その環境では調べられなかったものが書いてある
+      - name: テスト
+        run: ctest --test-dir build -C Release --verbose --no-tests=error -E '^capture_test$'
+
+      - name: exeの検査
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python tests/check_exe.py $env:EXE
+
+      - name: exeの検査が働くことの確認
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python tests/check_exe_test.py $env:EXE
+
+      # 77（調べられない）も不合格にする。ここでは調べられると分かっている
+      - name: 起動の検査
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 5
+        run: python tests/start_test.py $env:EXE
+
+      # 値は記録するだけで、合否には使わない。ここのPCは、普段のPCより遅い
+      - name: 重さを測る
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          Start-Process $env:EXE '/smoke' -Wait
+          Start-Process $env:EXE "--measure $PWD/measure.txt" -Wait
+          Get-Content measure.txt -Encoding utf8
+
+      # 写らないことの検査で、実際に変換して、候補の一覧を出す
+      - name: 日本語入力を使えるようにする
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          $list = Get-WinUserLanguageList
+          $list.Add('ja-JP')
+          Set-WinUserLanguageList $list -Force
+
+      # 普段のPCと同じように、メニューがふわっと出て、窓が動きながら最小化されるようにする
+      - name: 画面の動きを入れる
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: python
+        run: |
+          import ctypes
+          change = ctypes.windll.user32.SystemParametersInfoW
+          # SPI_SETUIEFFECTS、SETMENUANIMATION、SETMENUFADE、SETCLIENTAREAANIMATION
+          for action in (0x103F, 0x1003, 0x1013, 0x1043):
+              assert change(action, 0, ctypes.c_void_p(1), 2)
+          # SPI_SETANIMATION
+          assert change(0x0049, 8, (ctypes.c_uint * 2)(8, 1), 2)
+
+      # ctest では、合格したときの出力と、終了コード77（成り立たない）の区別が残らないので、直接動かす
+      # 画面を持つexeなので、パイプにつながないと、終わるのを待たない
+      - name: 画面に写らないことの検査
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $test = Resolve-Path build/Release/capture_test.exe
+          $null = New-Item capture -ItemType Directory
+          Push-Location capture
+          & $test . 2>&1 | Tee-Object capture.log
+          $code = $LASTEXITCODE
+          Pop-Location
+          $result = switch ($code) { 0 { '合格' } 77 { '成り立たなかった' } default { "不合格（終了コード $code）" } }
+          @("### 画面に写らないことの検査：$result", '```') + @(Get-Content capture/capture.log) + '```' >> $env:GITHUB_STEP_SUMMARY
+          exit $code
+
+      # 開発のときだけ残す
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && inputs.source }}
+        with:
+          name: capture
+          path: capture/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # すべて合格したときだけ残す
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Chamemoleon
+          path: ${{ env.EXE }}
+          if-no-files-found: error
+          retention-days: 30

@@ -1,0 +1,33 @@
+# 新しい版が届いたら、exeを作って検査し、Releasesに下書きを置く。版の印（タグ）は、下書きを公開したときに付く
+name: 公開
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ビルド
+    uses: ./.github/workflows/build.yml
+
+  release:
+    name: 下書きを置く
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: Chamemoleon
+      # コミットの文が、版（v1.0.0 の形）になっている。exeに入っているものの使用条件も、一緒に置く
+      - run: |
+          version=$(git log -1 --format=%s)
+          gh release create "$version" Chamemoleon.exe LICENSE THIRD_PARTY_LICENSES.txt --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "$version" --notes ''
+        env:
+          GH_TOKEN: ${{ github.token }}

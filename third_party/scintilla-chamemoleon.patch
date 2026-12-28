@@ -1,0 +1,261 @@
+diff --git a/src/EditView.cxx b/src/EditView.cxx
+index f9b8228..57c199a 100644
+--- a/src/EditView.cxx
++++ b/src/EditView.cxx
+@@ -438,6 +438,43 @@ void LayoutSegments(IPositionCache *pCache,
+ 
+ }
+ 
++// Chamemoleon: length in bytes of a list marker such as "* ", "- ", "1. " or a middle dot, 0 when there is none.
++// The marks are written as UTF-8 bytes, so that they do not depend on the compiler's execution character set.
++static int ListMarkerLength(std::string_view text) noexcept {
++	size_t i = 0;
++	while (i < text.size() && i < 3 && text[i] >= '0' && text[i] <= '9') {
++		i++;
++	}
++	bool needsSpace = true;
++	if (i > 0) {
++		if (i >= text.size() || (text[i] != '.' && text[i] != ')')) {
++			return 0;
++		}
++		i++;
++	} else if (!text.empty() && (text[0] == '*' || text[0] == '-' || text[0] == '+')) {
++		i = 1;
++	} else {
++		for (const std::string_view mark : { "\xE3\x83\xBB", "\xE2\x97\x8F", "\xE2\x97\x8B", "\xE2\x96\xA0", "\xE2\x96\xA1", "\xE2\x97\x86", "\xE2\x80\xBB", "\xE2\x86\x92" }) {
++			if (text.substr(0, mark.size()) == mark) {
++				i = mark.size();
++				needsSpace = false;
++				break;
++			}
++		}
++		if (i == 0) {
++			return 0;
++		}
++	}
++	const size_t end = i;
++	while (i < text.size() && (text[i] == ' ' || text[i] == '\t')) {
++		i++;
++	}
++	if (text.substr(i, 3) == "\xE3\x80\x80") {
++		i += 3;
++	}
++	return (needsSpace && i == end) ? 0 : static_cast<int>(i);
++}
++
+ /**
+ * Fill in the LineLayout data for the given line.
+ * Copy the given @a line and its styles from the document into local arrays.
+@@ -599,13 +636,15 @@ void EditView::LayoutLine(const EditModel &model, Surface *surface, const ViewSt
+ 			if (vstyle.wrap.indentMode != WrapIndentMode::Fixed) {
+ 				for (int i = 0; i < ll->numCharsInLine; i++) {
+ 					if (!IsSpaceOrTab(ll->chars[i])) {
+-						ll->wrapIndent += ll->GetPosition(i); // Add line indent
++						const int marker = (vstyle.wrap.indentMode == WrapIndentMode::Same) ?
++							ListMarkerLength(std::string_view(&ll->chars[i], ll->numCharsInLine - i)) : 0;	// Chamemoleon
++						ll->wrapIndent += ll->GetPosition(i + marker); // Add line indent
+ 						break;
+ 					}
+ 				}
+ 			}
+ 			// Check for text width minimum
+-			if (ll->wrapIndent > width - (static_cast<int>(vstyle.aveCharWidth) * 15))
++			if (ll->wrapIndent > width - (static_cast<int>(vstyle.aveCharWidth) * 6))	// Chamemoleon: was 15, too wide for a narrow cue window
+ 				ll->wrapIndent = wrapAddIndent;
+ 			// Check for wrapIndent minimum
+ 			if ((FlagSet(vstyle.wrap.visualFlags, WrapVisualFlag::Start)) && (ll->wrapIndent < vstyle.aveCharWidth))
+diff --git a/src/PositionCache.cxx b/src/PositionCache.cxx
+index 8362002..e4ad74f 100644
+--- a/src/PositionCache.cxx
++++ b/src/PositionCache.cxx
+@@ -344,6 +344,28 @@ int LineLayout::LastStyle() const noexcept {
+ 	return styles[numCharsInLine];
+ }
+ 
++namespace {
++
++// Chamemoleon: line breaking rules for Japanese mixed with Latin text
++constexpr bool IsLatinWord(unsigned int ch) noexcept {
++	return (ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '_';
++}
++
++bool CanBreakBetween(unsigned int before, unsigned int after) noexcept {
++	static constexpr std::u32string_view notAtStart =
++		U" !%),.:;?]}\u2019\u201D\u2026\u3001\u3002\u3005\u3009\u300B\u300D\u300F\u3011\u3015\u301C"
++		U"\u3041\u3043\u3045\u3047\u3049\u3063\u3083\u3085\u3087\u308E\u309D\u309E"
++		U"\u30A1\u30A3\u30A5\u30A7\u30A9\u30C3\u30E3\u30E5\u30E7\u30EE\u30F5\u30F6\u30FB\u30FC\u30FD\u30FE"
++		U"\uFF01\uFF05\uFF09\uFF0C\uFF0E\uFF1A\uFF1B\uFF1F\uFF3D\uFF5D\uFF5E\uFF61\uFF63\uFF64";
++	static constexpr std::u32string_view notAtEnd =
++		U"([{\u2018\u201C\u3008\u300A\u300C\u300E\u3010\u3014\uFF08\uFF3B\uFF5B\uFF62";
++	return notAtStart.find(static_cast<char32_t>(after)) == std::u32string_view::npos
++		&& notAtEnd.find(static_cast<char32_t>(before)) == std::u32string_view::npos
++		&& !(IsLatinWord(before) && IsLatinWord(after));
++}
++
++}
++
+ void LineLayout::WrapLine(const Document *pdoc, Sci::Position posLineStart, Wrap wrapState, XYPOSITION wrapWidth) {
+ 	// Document wants document positions but simpler to work in line positions
+ 	// so take care of adding and subtracting line start in a lambda.
+@@ -367,6 +389,16 @@ void LineLayout::WrapLine(const Document *pdoc, Sci::Position posLineStart, Wrap
+ 				lastGoodBreak = pdoc->MovePositionOutsideChar(p + posLineStart, -1) - posLineStart;
+ 			}
+ 			bool foundBreak = false;
++			if (wrapState == Wrap::Char && CpUtf8 == pdoc->dbcsCodePage) {
++				// Chamemoleon: move back to a place where Japanese text may be broken
++				for (Sci::Position pos = lastGoodBreak; pos > lastLineStart; pos = CharacterBoundary(pos, -1)) {
++					if (CanBreakBetween(pdoc->CharacterBefore(pos + posLineStart).character, pdoc->CharacterAfter(pos + posLineStart).character)) {
++						lastGoodBreak = pos;
++						foundBreak = true;
++						break;
++					}
++				}
++			}
+ 			if (wrapState != Wrap::Char) {
+ 				Sci::Position pos = lastGoodBreak;
+ 				while (pos > lastLineStart) {
+diff --git a/win32/ScintillaWin.cxx b/win32/ScintillaWin.cxx
+index 1b82500..da7d2e2 100644
+--- a/win32/ScintillaWin.cxx
++++ b/win32/ScintillaWin.cxx
+@@ -524,6 +524,7 @@ class ScintillaWin :
+ 	ReverseArrowCursor reverseArrowCursor;
+ 
+ 	PRectangle rectangleClient;
++	int subLineOffset = 0;	// Chamemoleon: pixels the text is shifted up, 0 <= subLineOffset < lineHeight
+ 	HRGN hRgnUpdate;
+ 
+ 	bool hasOKText;
+@@ -595,6 +596,7 @@ class ScintillaWin :
+ 	void SetRenderingParams(Surface *psurf) const;
+ 
+ 	bool PaintDC(HDC hdc);
++	void PaintShifted(Surface *surfaceWindow);
+ 	sptr_t WndPaint();
+ 
+ 	// DBCS
+@@ -1292,12 +1294,29 @@ void ScintillaWin::SetRenderingParams([[maybe_unused]] Surface *psurf) const {
+ #endif
+ }
+ 
++// Chamemoleon: paint the text shifted up by less than a line, with the next line coming in at the bottom.
++void ScintillaWin::PaintShifted(Surface *surfaceWindow) {
++	if (subLineOffset == 0) {
++		Paint(surfaceWindow, rcPaint);
++		return;
++	}
++	const PRectangle rcClientSaved = rectangleClient;
++	const PRectangle rcPaintSaved = rcPaint;
++	rectangleClient.bottom += subLineOffset;
++	rcPaint = rectangleClient;
++	Paint(surfaceWindow, rcPaint);
++	rectangleClient = rcClientSaved;
++	rcPaint = rcPaintSaved;
++}
++
+ bool ScintillaWin::PaintDC(HDC hdc) {
+ 	if (technology == Technology::Default) {
+ 		AutoSurface surfaceWindow(hdc, this);
+ 		if (surfaceWindow) {
+-			Paint(surfaceWindow, rcPaint);
++			::SetViewportOrgEx(hdc, 0, -subLineOffset, nullptr);
++			PaintShifted(surfaceWindow);
+ 			surfaceWindow->Release();
++			::SetViewportOrgEx(hdc, 0, 0, nullptr);
+ 		}
+ 	} else {
+ #if defined(USE_D2D)
+@@ -1312,8 +1331,10 @@ bool ScintillaWin::PaintDC(HDC hdc) {
+ 			if (surfaceWindow) {
+ 				SetRenderingParams(surfaceWindow);
+ 				pRenderTarget->BeginDraw();
+-				Paint(surfaceWindow, rcPaint);
++				pRenderTarget->SetTransform(D2D1::Matrix3x2F::Translation(0.0f, -static_cast<float>(subLineOffset)));
++				PaintShifted(surfaceWindow);
+ 				surfaceWindow->Release();
++				pRenderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
+ 				const HRESULT hr = pRenderTarget->EndDraw();
+ 				if (hr == static_cast<HRESULT>(D2DERR_RECREATE_TARGET)) {
+ 					DropRenderTarget();
+@@ -2303,6 +2324,11 @@ sptr_t ScintillaWin::WndProc(Message iMessage, uptr_t wParam, sptr_t lParam) {
+ 		case WM_PAINT:
+ 			return WndPaint();
+ 
++		case WM_APP + 0x3C0:	// Chamemoleon: set subLineOffset
++			subLineOffset = static_cast<int>(wParam);
++			Redraw();
++			return 0;
++
+ 		case WM_PRINTCLIENT: {
+ 				HDC hdc = reinterpret_cast<HDC>(wParam);
+ 				if (!IsCompatibleDC(hdc)) {
+@@ -2346,6 +2372,9 @@ sptr_t ScintillaWin::WndProc(Message iMessage, uptr_t wParam, sptr_t lParam) {
+ 		case WM_MOUSELEAVE:
+ 		case WM_MOUSEWHEEL:
+ 		case WM_MOUSEHWHEEL:
++			if (subLineOffset != 0 && msg != WM_MOUSEWHEEL && msg != WM_MOUSEHWHEEL && msg != WM_MOUSELEAVE) {
++				lParam = MAKELPARAM(LOWORD(lParam), HIWORD(lParam) + subLineOffset);	// Chamemoleon
++			}
+ 			return MouseMessage(msg, wParam, lParam);
+ 
+ 		case WM_SETCURSOR:
+diff --git a/win32/SurfaceD2D.cxx b/win32/SurfaceD2D.cxx
+index ef9f4a2..c00acad 100644
+--- a/win32/SurfaceD2D.cxx
++++ b/win32/SurfaceD2D.cxx
+@@ -168,6 +168,7 @@ struct FontDirectWrite : public FontWin {
+ 	ComPtr<IDWriteTextFormat> pTextFormat;
+ 	FontQuality extraFontFlag = FontQuality::QualityDefault;
+ 	CharacterSet characterSet = CharacterSet::Ansi;
++	long hintedPixels = 0;	// Chamemoleon: the size of BIZ UDGothic, 0 for other fonts
+ 	static constexpr FLOAT minimalAscent = 2.0f;
+ 	FLOAT yAscent = minimalAscent;
+ 	FLOAT yDescent = 1.0f;
+@@ -179,6 +180,9 @@ struct FontDirectWrite : public FontWin {
+ 		const std::wstring wsFace = WStringFromUTF8(fp.faceName);
+ 		const std::wstring wsLocale = WStringFromUTF8(fp.localeName);
+ 		const FLOAT fHeight = static_cast<FLOAT>(fp.size);
++		if (wsFace.find(L"BIZ UD") == 0) {
++			hintedPixels = std::lround(fHeight);
++		}
+ 		const DWRITE_FONT_STYLE style = fp.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
+ 		constexpr DWRITE_FONT_WEIGHT minWeight = static_cast<DWRITE_FONT_WEIGHT>(1);
+ 		constexpr DWRITE_FONT_WEIGHT maxWeight = static_cast<DWRITE_FONT_WEIGHT>(999);
+@@ -257,6 +261,23 @@ struct FontDirectWrite : public FontWin {
+ 		return codePage;
+ 	}
+ 
++	// Chamemoleon: whether the hints of BIZ UDGothic flatten the only stroke of the character to nothing
++	[[nodiscard]] bool Loses(wchar_t character) const noexcept {
++		const long size = hintedPixels;
++		switch (character) {
++		case L'_':
++			return size <= 12 || (size >= 16 && size <= 20) || (size >= 27 && size <= 29) || size == 37;
++		case L'-':
++			return size == 13;
++		case L'\u2013':
++		case L'\u2014':
++		case L'\u2015':
++			return size == 13 || size == 16;
++		default:
++			return false;
++		}
++	}
++
+ 	static const FontDirectWrite *Cast(const Font *font_) {
+ 		const FontDirectWrite *pfm = dynamic_cast<const FontDirectWrite *>(font_);
+ 		PLATFORM_ASSERT(pfm);
+@@ -1327,6 +1348,13 @@ void SurfaceD2D::DrawTextCommon(PRectangle rc, const Font *font_, XYPOSITION yba
+ 				static_cast<FLOAT>(rc.Width()),
+ 				static_cast<FLOAT>(rc.Height()));
+ 		if (pTextLayout) {
++			// Chamemoleon: draw the lost strokes as lines, which this font puts at the same height
++			const std::wstring_view characters = tbuf.AsView();
++			for (UINT32 i = 0; pfm->hintedPixels && i < characters.length(); i++) {
++				if (pfm->Loses(characters[i])) {
++					characters[i] == L'_' ? pTextLayout->SetUnderline(TRUE, { i, 1 }) : pTextLayout->SetStrikethrough(TRUE, { i, 1 });
++				}
++			}
+ 			const D2D1_POINT_2F origin = DPointFromPoint(Point(rc.left, ybase - pfm->yAscent));
+ 			pRenderTarget->DrawTextLayout(origin, pTextLayout.Get(), pBrush.Get(), d2dDrawTextOptions);
+ 		}

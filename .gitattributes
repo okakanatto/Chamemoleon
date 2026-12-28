@@ -1,0 +1,5 @@
+* text=auto
+third_party/** -text
+*.patch -text
+*.ico binary
+*.png binary
