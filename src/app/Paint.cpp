@@ -94,7 +94,7 @@ bool Painter::Ready() const {
 }
 
 bool Painter::CreateTarget() const {
-	// 描くのは細い帯だけなので、CPUで描く。GPUを使うと、起動が遅くなり、メモリも増える
+	// 描くのは細い帯だけなので、CPUで描く。GPUを使うと、起動が遅くなり、メモリーも増える
 	const auto properties = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
 		D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
 	return factory && SUCCEEDED(factory->CreateDCRenderTarget(&properties, target.ReleaseAndGetAddressOf()));

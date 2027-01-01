@@ -1,4 +1,4 @@
-// 検索と置換の規則。動作は replace_rules_test.cpp で確認済み。
+// 検索と置換の規則。テストは replace_rules_test.cpp。
 // 本文はUTF-8。画面にもScintillaにも依存しない。
 #pragma once
 #define PCRE2_CODE_UNIT_WIDTH 8

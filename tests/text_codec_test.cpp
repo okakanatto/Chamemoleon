@@ -391,7 +391,7 @@ TEST_CASE("10MBでも、開くのを待たせない") {
 	};
 	std::string text;
 	while (text.size() < 10'000'000) {
-		text += "2026-12-25 10:00:00 INFO 画面共有に映らないテキストエディタ、カンペにも使える。\r\n";
+		text += "2026-12-25 10:00:00 INFO 画面共有に映らないテキストエディター、原稿にも使える。\r\n";
 	}
 	const std::string shiftJis = Encode(text, Encoding::ShiftJis).bytes;
 	const std::string utf16 = Encode(text, Encoding::Utf16Le, true).bytes;

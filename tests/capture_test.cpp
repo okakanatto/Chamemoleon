@@ -649,7 +649,6 @@ void ConvertInBody(HWND hwnd) {
 	Convert(hwnd);
 }
 
-// ファイルを開く画面の、ファイル名の欄で変換する
 // ファイルを開く画面の、ファイル名の欄か、検索の欄で変換する
 void ConvertInDialog(HWND hwnd, bool search) {
 	MinimiseAndRestore(hwnd, 1);

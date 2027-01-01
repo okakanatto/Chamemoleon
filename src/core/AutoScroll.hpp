@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cmath>
 
-// 文字送りの計算。動作は auto_scroll_test.cpp で確認済み。
+// 文字送りの計算。テストは auto_scroll_test.cpp。
 // 画面には触らない。位置の単位は「見た目の行」（折り返し後の行）で、小数を持つ。
 struct AutoScroll {
 	double top = 0;		// 窓の一番上に来ている行

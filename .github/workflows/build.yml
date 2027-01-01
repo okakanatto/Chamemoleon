@@ -66,7 +66,7 @@ jobs:
         timeout-minutes: 5
         run: python tests/start_test.py $env:EXE
 
-      # 値は記録するだけで、合否には使わない。ここのPCは、普段のPCより遅い
+      # 値は記録するだけで、合否には使わない。GitHubの実行環境は、一般のPCより遅い
       - name: 重さを測る
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 5
@@ -83,7 +83,7 @@ jobs:
           $list.Add('ja-JP')
           Set-WinUserLanguageList $list -Force
 
-      # 普段のPCと同じように、メニューがふわっと出て、窓が動きながら最小化されるようにする
+      # Windowsの初めの設定と同じように、メニューが少しずつ現れ、窓が動きながら最小化されるようにする
       - name: 画面の動きを入れる
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: python
@@ -113,7 +113,7 @@ jobs:
           @("### 画面に写らないことの検査：$result", '```') + @(Get-Content capture/capture.log) + '```' >> $env:GITHUB_STEP_SUMMARY
           exit $code
 
-      # 開発のときだけ残す
+      # 写ったコマと記録。ソースを成果物で受け取ったときだけ残す
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && inputs.source }}
         with:

@@ -274,7 +274,6 @@ HWND FindShown(const wchar_t *className) {
 	return found;
 }
 
-// 出ているメニューの中身を控えて、閉じる
 // 出ているメニューの項目を menuItems に入れる。まだ出ていなければ false
 bool ReadMenu() {
 	const HWND window = FindShown(L"#32768");
