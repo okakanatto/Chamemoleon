@@ -1428,6 +1428,10 @@ bool MainWindow::Save(Document &document) {
 
 bool MainWindow::SaveAs(Document &document) {
 	sheet.Cancel();
+	if (covered) {		// 隠せないので、ファイルを選ぶ画面に並ぶフォルダーの中の名前が、相手に映る
+		notice.Show(L"相手から見えないようにできないため、名前を付けて保存できません");
+		return false;
+	}
 	Select(Index(document));	// どれを保存するのか、見えるようにする
 	if (!document.Exact()) {
 		TellReadOnly();
@@ -1523,7 +1527,8 @@ bool MainWindow::SaveTo(Document &document, const std::wstring &path, const code
 				}
 			});
 	} else {
-		notice.Show(L"保存できませんでした。" + Reason(result.error) + (result.backup.empty() ? L"" : L"元の内容は" + result.backup + L"にあります"),
+		// 控えの場所には、フォルダーの名前が入る。隠せない間は出さない
+		notice.Show(L"保存できませんでした。" + Reason(result.error) + (result.backup.empty() || covered ? L"" : L"元の内容は" + result.backup + L"にあります"),
 			{ L"名前を付けて保存" }, [this, &document](size_t) { SaveAs(document); });
 	}
 	return false;

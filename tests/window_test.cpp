@@ -2579,7 +2579,9 @@ TEST_CASE("隠せない環境では、本文の代わりに知らせる。選べ
 
 	app.PressCurtain(0);
 	app.Answer(0);
-	CHECK(dialog.shown == 1);		// 保存する画面で、取りやめた
+	CHECK(dialog.shown == 0);		// ファイルを選ぶ画面には、フォルダーの中の名前が並ぶ
+	CHECK(app.Told() == "相手から見えないようにできないため、名前を付けて保存できません");
+	CHECK(app.window.Window() == hwnd);
 	CHECK_FALSE(opened());
 	SendMessageW(hwnd, WM_ACTIVATE, WA_ACTIVE, 0);		// 後ろにあった窓の、ボタンをいきなり押した
 	const LPARAM open = app.CurtainAt(1);
@@ -2733,6 +2735,51 @@ TEST_CASE("隠せなくなったら、本文とファイル名を外し、中身
 		app.Type(L"y");
 		CHECK(app.Text() == "xyfile 2");
 	}
+}
+
+TEST_CASE("隠せない間は、保存できずに控えが残っても、その場所を出さない") {
+	if (GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version")) {
+		MESSAGE("Wineは、ほかのソフトが断った範囲にも書けるので、途中の失敗を確かめられない");
+		return;
+	}
+	const auto path = NewFolder(L"backup") / L"a.txt";
+	const auto temporary = NewFolder(L"backup temporary");
+	std::string large;
+	while (large.size() < 3 * 1024 * 1024) {
+		large += "0123456789abcde\n";
+	}
+	WriteBytes(path, large);
+	App app;
+	app.window.Open({ path.wstring() });
+	app.Type(L"x");
+	// 削除を断って開き、2MB目から先への書き込みも断る。入れ替えられず、直接書き換えても、元に戻せない
+	const HANDLE other = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+	REQUIRE(other != INVALID_HANDLE_VALUE);
+	OVERLAPPED at = {};
+	at.Offset = 2 * 1024 * 1024;
+	REQUIRE(LockFileEx(other, LOCKFILE_FAIL_IMMEDIATELY, 0, 1024, 0, &at));
+	struct Redirect {	// 控えを置く一時フォルダーを変える
+		std::wstring before = std::wstring(32767, L'\0');
+		explicit Redirect(const std::filesystem::path &folder) {
+			before.resize(GetEnvironmentVariableW(L"TMP", before.data(), static_cast<DWORD>(before.size())));
+			SetEnvironmentVariableW(L"TMP", folder.c_str());
+		}
+		~Redirect() { SetEnvironmentVariableW(L"TMP", before.empty() ? nullptr : before.c_str()); }
+	} redirect(temporary);
+	{
+		const Unsupported old(CaptureGuard::Support::OldWindows);
+		guard->SetHidden(true);
+		app.Pump();
+	}
+	REQUIRE(app.Covered());
+	app.PressCurtain(0);
+	app.Answer(0);
+	CHECK(app.window.Window() != nullptr);
+	CHECK_FALSE(std::filesystem::is_empty(temporary));		// 控えは残っている
+	CHECK(app.Told().starts_with("保存できませんでした。"));
+	CHECK(app.Told().find("元の内容は") == std::string::npos);
+	UnlockFileEx(other, 0, 1024, 0, &at);
+	CloseHandle(other);
 }
 
 TEST_CASE("帯から、例のとおりに、すべて置き換える。1回で元に戻り、改行の種類を保って保存する") {
